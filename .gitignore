@@ -1,0 +1,13 @@
+﻿*.user
+*.obj
+*.pdb
+*.exe
+*.dll
+release/
+debug/
+Makefile*
+.qmake.stash
+settings.ini
+recovery_state.json
+heightmap_active.map
+program_active.nc
