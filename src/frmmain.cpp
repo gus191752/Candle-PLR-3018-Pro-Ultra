@@ -2011,14 +2011,39 @@ void frmMain::onActSendFromLineTriggered()
 
         QStringList commands;
 
-        commands.append(QString("M3 S%1").arg(qMax<double>(lastSegment->getSpindleSpeed(), ui->slbSpindle->value())));
+        // Safe lift to max Z BEFORE spindle/XY travel so the bit NEVER drags across the PCB or clamps!
+        double curMPosZ = toMetric(ui->txtMPosZ->text().toDouble());
+        double curWPosZ = toMetric(ui->txtWPosZ->text().toDouble());
+        double startX = qIsNaN(firstSegment->getStart().x()) ? 0.0 : firstSegment->getStart().x();
+        double startY = qIsNaN(firstSegment->getStart().y()) ? 0.0 : firstSegment->getStart().y();
+        double startZ = qIsNaN(firstSegment->getStart().z()) ? 0.0 : firstSegment->getStart().z();
+        double safeApproachZ = qMax<double>(5.0, startZ + 3.0);
 
+        // 1. Keep spindle OFF while lifting Z to max and traveling in XY
+        commands.append("M5");
+        commands.append("G21 G90");
+        if (curMPosZ <= -1.9) {
+            // Homed GRBL machine space: lift Z to maximum safe height (2 mm below Z+ limit switch)
+            commands.append("G53 G0 Z-2.000");
+        } else {
+            // Not homed: lift safely in work coordinates without ever lowering before XY travel
+            double safeLiftZ = qMax<double>(qMax<double>(15.0, startZ + 10.0), curWPosZ);
+            commands.append(QString("G0 Z%1").arg(safeLiftZ, 0, 'f', 3));
+        }
+
+        // 2. Travel in XY at max Z with spindle OFF
         commands.append(QString("G21 G90 G0 X%1 Y%2")
-                        .arg(firstSegment->getStart().x())
-                        .arg(firstSegment->getStart().y()));
-        commands.append(QString("G1 Z%1 F%2")
-                        .arg(firstSegment->getStart().z())
-                        .arg(feedSegment->getSpeed()));
+                        .arg(startX, 0, 'f', 3)
+                        .arg(startY, 0, 'f', 3));
+
+        // 3. Turn spindle ON right before descending and wait 2 s for full RPM
+        commands.append(QString("M3 S%1").arg(qMax<double>(lastSegment->getSpindleSpeed(), ui->slbSpindle->value())));
+        commands.append("G4 P2.0");
+
+        // 4. Descend rapidly to safe approach Z, then plunge smoothly to exact start Z
+        commands.append(QString("G0 Z%1").arg(safeApproachZ, 0, 'f', 3));
+        commands.append(QString("G1 Z%1 F80")
+                        .arg(startZ, 0, 'f', 3));
 
         commands.append(QString("%1 %2 %3 F%4")
                         .arg(lastSegment->isMetric() ? "G21" : "G20")
@@ -2042,7 +2067,7 @@ void frmMain::onActSendFromLineTriggered()
         if (res == QMessageBox::Cancel) return;
         else if (res == QMessageBox::Ok) {
             foreach (QString command, commands) {
-                sendCommand(command, -1, m_settings->showUICommands());
+                sendCommand(command, -1, true);
             }
         }
     }
@@ -2054,12 +2079,10 @@ void frmMain::onActSendFromLineTriggered()
 
     QList<LineSegment*> list = m_viewParser.getLineSegmentList();
 
-    QList<int> indexes;
     for (int i = 0; i < list.count(); i++) {
         list[i]->setDrawn(list.at(i)->getLineNumber() < m_currentModel->data().at(commandIndex).line);
-        indexes.append(i);
     }
-    m_codeDrawer->update(indexes);
+    m_codeDrawer->update();
 
     ui->tblProgram->setUpdatesEnabled(false);
 
@@ -4432,10 +4455,12 @@ bool frmMain::executePowerLossRecovery(const QString &programFile, int savedInde
     int resumeIndex = plannerCompIndex;
     if (backstepMm > 0.0 && resumeIndex > 0) {
         double accumMm = 0.0;
+        int lastCountedLn = -1;
         int r = resumeIndex;
         while (r > 0 && accumMm < backstepMm) {
             int ln = m_currentModel->data(m_currentModel->index(r, 4)).toInt();
-            if (ln >= 0 && ln < lineIndexes.size()) {
+            if (ln != lastCountedLn && ln >= 0 && ln < lineIndexes.size()) {
+                lastCountedLn = ln;
                 foreach (int segIdx, lineIndexes.at(ln)) {
                     LineSegment *s = list.at(segIdx);
                     if (!s->isFastTraverse()) {
@@ -4447,7 +4472,7 @@ bool frmMain::executePowerLossRecovery(const QString &programFile, int savedInde
             r--;
         }
         resumeIndex = qMax(0, r);
-        ui->txtConsole->appendPlainText(QString("[PLR] Retroceso aplicado: línea búfer %1 -> reanuda en línea %2 (16 bloques GRBL + %3 mm de repaso).")
+        ui->txtConsole->appendPlainText(QString("[PLR] Retroceso aplicado: línea búfer %1 -> reanuda en línea %2 (16 bloques GRBL + %3 mm reales de repaso).")
                                         .arg(savedIndex + 1).arg(resumeIndex + 1).arg(accumMm, 0, 'f', 2));
     }
 
