@@ -46,8 +46,12 @@ QVariant HeightMapTableModel::data(const QModelIndex &index, int role) const
 
 bool HeightMapTableModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
-    m_data[role == Qt::EditRole ? (m_data.count() - 1) - index.row() : index.row()][index.column()] = value.toDouble();
+    int dataRow = (role == Qt::EditRole) ? (m_data.count() - 1) - index.row() : index.row();
+    int viewRow = (role == Qt::EditRole) ? index.row() : (m_data.count() - 1) - index.row();
+    m_data[dataRow][index.column()] = value.toDouble();
 
+    QModelIndex viewIdx = this->index(viewRow, index.column());
+    emit dataChanged(viewIdx, viewIdx, QVector<int>() << Qt::DisplayRole << Qt::EditRole);
     if (role == Qt::EditRole) emit dataChangedByUserInput();
 
     return true;

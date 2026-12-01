@@ -458,7 +458,7 @@ void frmMain::loadSettings()
     m_storedKeyboardControl = set.value("keyboardControl", false).toBool();
 
     m_settings->setAutoCompletion(set.value("autoCompletion", true).toBool());
-    m_settings->setTouchCommand(set.value("touchCommand", "G21G91G38.2Z-30F100; G0Z1; G38.2Z-2F10").toString());
+    m_settings->setTouchCommand(set.value("touchCommand", "G21G91G38.2Z-30F100; G0Z1; G38.2Z-2F10; G10L20P1Z0; G0Z2; G90").toString());
     m_settings->setSafePositionCommand(set.value("safePositionCommand", "G21G90; G53G0Z0").toString());
 
     foreach (StyledToolButton* button, this->findChildren<StyledToolButton*>(QRegExp("cmdUser\\d"))) {
@@ -957,9 +957,9 @@ void frmMain::onSerialPortReadyRead()
                     handlePowerLossOrAlarm(tr("Alarma GRBL detectada (<Alarm>) durante el trabajo."));
                 }
 
-                // Test for job complete
-                if (m_processingFile && m_transferCompleted &&
-                        ((status == IDLE && m_lastGrblStatus == RUN) || status == CHECK)) {
+                // Test for job complete (also handle fast final moves like Heightmap G0 Zt where RUN->IDLE happens between polls)
+                if (m_processingFile && m_transferCompleted && m_commands.isEmpty() && m_queue.isEmpty() &&
+                        (status == IDLE || status == CHECK)) {
                     qDebug() << "job completed:" << m_fileCommandIndex << m_currentModel->rowCount() - 1;
 
                     // Clear PLR checkpoint on clean job completion
@@ -1246,8 +1246,8 @@ void frmMain::onSerialPortReadyRead()
                     // Process probing on heightmap mode only from table commands
                     if (ca.command.contains("G38.2") && m_heightMapMode && ca.tableIndex > -1) {
                         // Get probe Z coordinate
-                        // "[PRB:0.000,0.000,0.000:0];ok"
-                        QRegExp rx(".*PRB:([^,]*),([^,]*),([^]^:]*)");
+                        // "[PRB:0.000,0.000,0.000:1]; ok"
+                        QRegExp rx("PRB:([^,]+),([^,]+),([^:\\]]+)");
                         double z = qQNaN();
                         if (rx.indexIn(response) != -1) {
                             qDebug() << "probing coordinates:" << rx.cap(1) << rx.cap(2) << rx.cap(3);
@@ -1267,10 +1267,15 @@ void frmMain::onSerialPortReadyRead()
                             int column = m_probeIndex - row * m_heightMapModel.columnCount();
                             if (row % 2) column = m_heightMapModel.columnCount() - 1 - column;
 
-                            // Store Z in table
-                            m_heightMapModel.setData(m_heightMapModel.index(row, column), z, Qt::UserRole);
-                            ui->tblHeightMap->update(m_heightMapModel.index(m_heightMapModel.rowCount() - 1 - row, column));
-                            updateHeightMapInterpolationDrawer();
+                            // Store Z in table (with bounds check)
+                            if (row >= 0 && row < m_heightMapModel.rowCount()
+                                    && column >= 0 && column < m_heightMapModel.columnCount()) {
+                                m_heightMapModel.setData(m_heightMapModel.index(row, column), z, Qt::UserRole);
+                                ui->tblHeightMap->update(m_heightMapModel.index(m_heightMapModel.rowCount() - 1 - row, column));
+                                ui->tblHeightMap->viewport()->update();
+                                m_heightMapGridDrawer.update();
+                                updateHeightMapInterpolationDrawer();
+                            }
                         }
 
                         m_probeIndex++;
@@ -4122,6 +4127,7 @@ QString frmMain::activeProgramBackupPath() const
 
 void frmMain::saveRecoveryCheckpoint(bool force, const QString &status, const QString &reason)
 {
+    if (m_heightMapMode) return; // Do not overwrite job checkpoint during heightmap probing
     if (!force && m_plrSaveTimer.isValid() && m_plrSaveTimer.elapsed() < 400) {
         return;
     }
@@ -4289,7 +4295,7 @@ void frmMain::checkAndOfferRecovery(bool manual)
     layout->addWidget(lblHeader);
 
     QString infoText = tr("<b>Archivo:</b> %1<br>"
-                          "<b>Progreso guardado:</b> Línea %2 de %3<br>"
+                          "<b>Última línea en búfer GRBL:</b> %2 de %3<br>"
                           "<b>Fecha/Hora:</b> %4")
                        .arg(QFileInfo(programFile).fileName())
                        .arg(processedIndex + 1)
@@ -4301,6 +4307,20 @@ void frmMain::checkAndOfferRecovery(bool manual)
     QLabel *lblInfo = new QLabel(infoText);
     lblInfo->setWordWrap(true);
     layout->addWidget(lblInfo);
+
+    // Planner-buffer (16 blocks) + distance backstep spinbox (default 5.0 mm of toolpath overlap)
+    QHBoxLayout *backLayout = new QHBoxLayout();
+    QLabel *lblBack = new QLabel(tr("Repasar hacia atrás (búfer GRBL 16 bloques + recorrido):"));
+    QDoubleSpinBox *spnBackstepMm = new QDoubleSpinBox(&dlg);
+    spnBackstepMm->setRange(0.0, 50.0);
+    spnBackstepMm->setSingleStep(1.0);
+    spnBackstepMm->setDecimals(1);
+    spnBackstepMm->setValue(5.0);
+    spnBackstepMm->setSuffix(" mm");
+    backLayout->addWidget(lblBack);
+    backLayout->addWidget(spnBackstepMm);
+    backLayout->addStretch();
+    layout->addLayout(backLayout);
 
     QCheckBox *chkHoming = new QCheckBox(tr("Ejecutar Homing ($H) con Z al tope máximo antes de mover XY (Recomendado 3018 Pro Ultra)"));
     chkHoming->setChecked(true);
@@ -4359,12 +4379,14 @@ void frmMain::checkAndOfferRecovery(bool manual)
         clearRecoveryCheckpoint();
         ui->txtConsole->appendPlainText("[PLR] Punto de recuperación descartado por el usuario.");
     } else if (choice == 1) {
-        executePowerLossRecovery(programFile, processedIndex, chkHM->isChecked(), selectedHM, chkHoming->isChecked(), savedSpindle);
+        executePowerLossRecovery(programFile, processedIndex, chkHM->isChecked(), selectedHM,
+                                 chkHoming->isChecked(), savedSpindle, spnBackstepMm->value());
     }
 }
 
 bool frmMain::executePowerLossRecovery(const QString &programFile, int savedIndex, bool useHeightMap,
-                                       const QString &heightMapFile, bool doHoming, double savedSpindleSpeed)
+                                       const QString &heightMapFile, bool doHoming, double savedSpindleSpeed,
+                                       double backstepMm)
 {
     if (!m_serialPort.isOpen() || !m_resetCompleted) {
         QMessageBox::warning(this,
@@ -4398,12 +4420,36 @@ bool frmMain::executePowerLossRecovery(const QString &programFile, int savedInde
 
     int maxRow = m_currentModel->rowCount() - 2;
     if (maxRow < 0) return false;
-    int resumeIndex = qBound(0, savedIndex > 0 ? savedIndex - 1 : 0, maxRow);
 
-    // Extract exact target (X, Y, Z) and modal state from parsed toolpath (already heightmap-compensated if active)
+    // Step 1: Compensate GRBL's 16-block lookahead motion planner buffer
+    int plannerCompIndex = qBound(0, savedIndex - 16, maxRow);
+
+    // Step 2: Walk backward along actual toolpath geometry by `backstepMm` (default 5.0 mm)
     GcodeViewParse *parser = m_currentDrawer->viewParser();
     QList<LineSegment*> list = parser->getLineSegmentList();
     QVector<QList<int>> lineIndexes = parser->getLinesIndexes();
+
+    int resumeIndex = plannerCompIndex;
+    if (backstepMm > 0.0 && resumeIndex > 0) {
+        double accumMm = 0.0;
+        int r = resumeIndex;
+        while (r > 0 && accumMm < backstepMm) {
+            int ln = m_currentModel->data(m_currentModel->index(r, 4)).toInt();
+            if (ln >= 0 && ln < lineIndexes.size()) {
+                foreach (int segIdx, lineIndexes.at(ln)) {
+                    LineSegment *s = list.at(segIdx);
+                    if (!s->isFastTraverse()) {
+                        double len = (s->getEnd() - s->getStart()).length();
+                        if (!qIsNaN(len)) accumMm += len;
+                    }
+                }
+            }
+            r--;
+        }
+        resumeIndex = qMax(0, r);
+        ui->txtConsole->appendPlainText(QString("[PLR] Retroceso aplicado: línea búfer %1 -> reanuda en línea %2 (16 bloques GRBL + %3 mm de repaso).")
+                                        .arg(savedIndex + 1).arg(resumeIndex + 1).arg(accumMm, 0, 'f', 2));
+    }
 
     double targetX = 0.0, targetY = 0.0, targetZ = 0.0;
     double feedSpeed = 120.0;

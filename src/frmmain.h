@@ -408,7 +408,8 @@ private:
     void handlePowerLossOrAlarm(const QString &reason);
     void checkAndOfferRecovery(bool manual = false);
     bool executePowerLossRecovery(const QString &programFile, int savedIndex, bool useHeightMap,
-                                  const QString &heightMapFile, bool doHoming, double savedSpindleSpeed);
+                                  const QString &heightMapFile, bool doHoming, double savedSpindleSpeed,
+                                  double backstepMm = 5.0);
     void startPLRPostHomingSequence();
 };
 
