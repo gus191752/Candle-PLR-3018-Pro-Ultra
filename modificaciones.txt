@@ -1,0 +1,122 @@
+================================================================================
+RECUENTO DE MODIFICACIONES - CANDLE v1.1.8 MODIFICADO (PLR 3018 PRO ULTRA)
+================================================================================
+Base original: Candle v1.1.8 (Denvi/Candle)
+Compilacion:   Windows 64-bit (MSVC + Qt 5.15.2)
+Ejecutable:    C:\Users\gmujica\Documents\antigravity\candle modificado original\Candle.exe
+Repositorio:   https://github.com/gus191752/Candle-PLR-3018-Pro-Ultra
+Fecha:         2026-12-02
+
+--------------------------------------------------------------------------------
+1. SISTEMA COMPLETO DE RECUPERACION ANTE CORTE DE ENERGIA (PLR)
+--------------------------------------------------------------------------------
+Archivos: src/frmmain.cpp, src/frmmain.h
+
+- Guardado atomico en tiempo real (recovery_state.json) mediante QSaveFile
+  (cada ~400 ms durante el fresado; se omite en modo Heightmap para no
+  sobrescribir un trabajo real).
+- Deteccion automatica de interrupciones:
+  * Cambio de laptop de AC a bateria (GetSystemPowerStatus).
+  * Desconexion USB / caida silenciosa (> 4.5 s sin respuesta de GRBL,
+    ignorado durante Homing $H).
+  * Alarmas GRBL (<Alarm>, ALARM:) y reinicios inesperados de la placa.
+- Asistente grafico de recuperacion (PLR), disponible automaticamente al
+  iniciar o manualmente en:
+  * Servicio -> Recuperar trabajo interrumpido (PLR)...
+  * Menu desplegable del boton Enviar.
+  Permite seleccionar/confirmar el Mapa de Alturas (.map), activar/desactivar
+  Homing ($H) y configurar el retroceso geometrico (por defecto 5.0 mm +
+  compensacion de 16 bloques del buffer interno de GRBL, con correccion
+  lastCountedLn para no contar doble filas subdivididas por Heightmap).
+- Secuencia de reanudacion en 2 fases segura para prensas y topes:
+  * Fase 1: Ejecuta $H y espera respuesta 'ok' real + 250 ms antes de mover.
+  * Fase 2: Viaja en XY con Z arriba del todo (G53 G0 Z-2.000), enciende el
+    spindle (M3 S...), espera 2 s (G4 P2.0), baja rapido a altura segura y
+    entra suave (F80) hasta la altura exacta compensada por el mapa de alturas.
+- Reconstruccion completa del visualizador OpenGL (m_codeDrawer->update())
+  para que la ruta G-code no desaparezca al reanudar.
+
+--------------------------------------------------------------------------------
+2. ORIGEN PERSISTENTE EN EEPROM (G54) Y ELIMINACION DE CONFLICTOS G92
+--------------------------------------------------------------------------------
+Archivos: src/frmmain.cpp, src/frmsettings.cpp, settings.ini
+
+- Cero XY (G10 L20 P1 X0 Y0) y Cero Z (G10 L20 P1 Z0) guardan el origen
+  directamente en la EEPROM de GRBL (G54) para sobrevivir a cortes de luz y
+  reinicios, limpiando cualquier desplazamiento G92 residual (G92.1).
+- Z-Probe mejorado (touchCommand):
+    G21G91G38.2Z-50F100; G0Z1; G38.2Z-2F10; G10L20P1Z0; G0Z2; G90
+  * Recorrido aumentado de 30 mm a 50 mm (Z-50) para evitar ALARM:5 al
+    sondear desde la parte superior del eje Z.
+  * Limpia G92 (G92.1), realiza doble toque (rapido F100 + fino F10), guarda
+    Z=0 en G54 EEPROM, sube 2 mm, vuelve a G90 y actualiza storedZ con $#.
+- Abandonar (restoreOffsets) y Restaurar origen (cmdRestoreOrigin):
+  Se elimino el uso del G92 volatil del Candle original (que corrompia el
+  cero de Z tras Abandonar o $H), usando unicamente G92.1 + G54 EEPROM.
+- Parser de $# actualizado para leer G54: (ademas de G92:).
+
+--------------------------------------------------------------------------------
+3. MOVIMIENTOS SEGUROS (POSICION SEGURA Y ENVIO DESDE LINEA ACTUAL)
+--------------------------------------------------------------------------------
+Archivos: src/frmmain.cpp, src/frmsettings.cpp, settings.ini
+
+- Posicion segura (safePositionCommand):
+  Cambiado de "G21G90; G53G0Z0" a "G21G90; G53G0Z-2" (2 mm por debajo del fin
+  de carrera superior Z+, evitando disparos de Hard Limit en maquinas con
+  $27=2.000).
+- Enviar desde la linea actual (onActSendFromLineTriggered):
+  * Mantiene el spindle apagado (M5) mientras sube Z al maximo seguro
+    (G53 G0 Z-2.000 si hubo $H, o G0 Z15.000 en WPos si no hubo $H) y viaja
+    en XY hasta el punto inicial del segmento seleccionado.
+  * Enciende el spindle (M3 S...) + pausa G4 P2.0 justo antes de bajar,
+    desciende rapido a altura segura y baja suave (F80) hasta la altura
+    exacta compensada por el mapa de alturas.
+  * Muestra en consola todos los comandos previos enviados y refresca el
+    visualizador completo.
+
+--------------------------------------------------------------------------------
+4. CORRECCIONES DEL MAPA DE ALTURAS (HEIGHTMAP)
+--------------------------------------------------------------------------------
+Archivos: src/frmmain.cpp, src/tables/heightmaptablemodel.cpp,
+          src/drawers/heightmapinterpolationdrawer.cpp
+
+- Auto-dimensionado al pulsar Crear: calcula automaticamente X, Y, W, H a
+  partir del G-code cargado.
+- Fix de lectura [PRB:...] en Qt 5.15: se corrigio la expresion regular rota
+  (PRB:([^,]+),([^,]+),([^:\]]+)) y la deteccion directa de PRB: (excluyendo
+  respuestas de $#) para registrar siempre cada punto sondeado.
+- Visualizacion en vivo: emit dataChanged(...) en HeightMapTableModel::setData(),
+  refresco de tabla (viewport()->update()) y malla 3D (m_heightMapGridDrawer.update())
+  en cada punto.
+- Fix de bloqueo al finalizar: deteccion robusta de finalizacion cuando el
+  ultimo movimiento rapido G0 Z concluye entre consultas de estado, y
+  proteccion contra division por cero cuando max == min en la interpolacion.
+
+--------------------------------------------------------------------------------
+5. ESTABILIDAD GENERAL, COMUNICACION SERIAL Y COMPATIBILIDAD QT 5.15 (64 BITS)
+--------------------------------------------------------------------------------
+Archivos: src/frmmain.cpp, src/widgets/scrollarea.cpp
+
+- Proteccion contra cierre inesperado al arrancar (0xc0000005): guardia
+  m_uiReady en resizeEvent() y validaciones de puntero nulo en ScrollArea.
+- Colores oficiales de Candle por defecto en loadSettings() (evita pantalla
+  negra en el visualizador cuando no existe settings.ini).
+- Auto-recuperacion de consulta de coordenadas ('?' cada 500 ms): evita que
+  WPos/MPos queden congeladas en pantalla tras $H o escrituras EEPROM G10.
+- Proteccion de cola FIFO (m_commands):
+  * Los comandos en tiempo real ('?', '!', '~') se envian directo sin
+    encolarse en m_commands (evita desfases de respuestas).
+  * Al iniciar un trabajo o mapa de alturas (Enviar / Sonda) se limpia
+    cualquier comando fantasma previo de la cola.
+
+--------------------------------------------------------------------------------
+6. DOCUMENTACION Y DESPLIEGUE
+--------------------------------------------------------------------------------
+- Manual ilustrado PDF (5 paginas):
+  Manual_Candle_Modificado_Heightmap_y_PLR.pdf
+- Paquete portable Windows 64-bit con DLLs Qt 5.15.2, traducciones y
+  settings.ini preconfigurado para 3018 Pro Ultra.
+- Publicado en GitHub con releases portables (ultima version publicada:
+  v1.1.8-plr.5; cambio de cola FIFO del mapa de alturas aplicado localmente
+  en Candle.exe).
+================================================================================

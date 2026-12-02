@@ -791,6 +791,13 @@ void frmMain::sendCommand(QString command, int tableIndex, bool showInConsole)
 
     command = command.toUpper();
 
+    // GRBL real-time commands ('?', '!', '~') never return 'ok'; never push them into m_commands FIFO
+    QString trimmedRt = command.trimmed();
+    if (trimmedRt == "?" || trimmedRt == "!" || trimmedRt == "~") {
+        m_serialPort.write(trimmedRt.toLatin1());
+        return;
+    }
+
     // Commands queue
     if ((bufferLength() + command.length() + 1) > BUFFERLENGTH) {
 //        qDebug() << "queue:" << command;
@@ -1243,8 +1250,8 @@ void frmMain::onSerialPortReadyRead()
                         m_queue.clear();
                     }
 
-                    // Process probing on heightmap mode only from table commands
-                    if (ca.command.contains("G38.2") && m_heightMapMode && ca.tableIndex > -1) {
+                    // Process probing on heightmap mode (match PRB: directly, excluding $# dumps)
+                    if (m_heightMapMode && response.contains("PRB:") && !response.contains("G54:") && !response.contains("TLO:")) {
                         // Get probe Z coordinate
                         // "[PRB:0.000,0.000,0.000:1]; ok"
                         QRegExp rx("PRB:([^,]+),([^,]+),([^:\\]]+)");
@@ -1966,6 +1973,10 @@ void frmMain::on_cmdFileSend_clicked()
     if (m_currentModel->rowCount() == 1) return;
 
     on_cmdFileReset_clicked();
+
+    // Clear any stale phantom commands before starting a fresh job or heightmap probe
+    m_commands.clear();
+    m_queue.clear();
 
     m_startTime.start();
 
