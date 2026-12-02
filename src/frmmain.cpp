@@ -459,7 +459,7 @@ void frmMain::loadSettings()
 
     m_settings->setAutoCompletion(set.value("autoCompletion", true).toBool());
     m_settings->setTouchCommand(set.value("touchCommand", "G21G91G38.2Z-50F100; G0Z1; G38.2Z-2F10; G10L20P1Z0; G0Z2; G90").toString());
-    m_settings->setSafePositionCommand(set.value("safePositionCommand", "G21G90; G53G0Z0").toString());
+    m_settings->setSafePositionCommand(set.value("safePositionCommand", "G21G90; G53G0Z-2").toString());
 
     foreach (StyledToolButton* button, this->findChildren<StyledToolButton*>(QRegExp("cmdUser\\d"))) {
         int i = button->objectName().right(1).toInt();
@@ -1514,9 +1514,16 @@ void frmMain::onTimerStateQuery()
         handlePowerLossOrAlarm(tr("Pérdida de comunicación USB con la CNC (sin respuesta por más de 4.5s)."));
     }
 
+    // Auto-recover '?' status polling if GRBL ignored a query (e.g. during $H or G10 EEPROM write)
+    static QElapsedTimer s_statusWaitTimer;
+    if (!m_statusReceived && !m_homing && s_statusWaitTimer.isValid() && s_statusWaitTimer.elapsed() > 500) {
+        m_statusReceived = true;
+    }
+
     if (m_serialPort.isOpen() && m_resetCompleted && m_statusReceived) {
         m_serialPort.write(QByteArray(1, '?'));
         m_statusReceived = false;
+        s_statusWaitTimer.restart();
     }
 
     ui->glwVisualizer->setBufferState(QString(tr("Buffer: %1 / %2 / %3")).arg(bufferLength()).arg(m_commands.length()).arg(m_queue.length()));
@@ -2153,13 +2160,9 @@ void frmMain::storeOffsets()
 
 void frmMain::restoreOffsets()
 {
-    // Still have pre-reset working position
-    sendCommand(QString("G21G53G90X%1Y%2Z%3").arg(toMetric(ui->txtMPosX->text().toDouble()))
-                                       .arg(toMetric(ui->txtMPosY->text().toDouble()))
-                                       .arg(toMetric(ui->txtMPosZ->text().toDouble())), -1, m_settings->showUICommands());
-    sendCommand(QString("G21G92X%1Y%2Z%3").arg(toMetric(ui->txtWPosX->text().toDouble()))
-                                       .arg(toMetric(ui->txtWPosY->text().toDouble()))
-                                       .arg(toMetric(ui->txtWPosZ->text().toDouble())), -1, m_settings->showUICommands());
+    // Work origin is stored persistently in G54 EEPROM (via G10 L20 P1).
+    // Never inject volatile G92 offsets after Abort/Reset, or G54/WPos Z will be corrupted!
+    sendCommand("G92.1", -1, m_settings->showUICommands());
 }
 
 void frmMain::sendNextFileCommands() {
@@ -2517,19 +2520,24 @@ void frmMain::on_cmdHome_clicked()
 
 void frmMain::on_cmdTouch_clicked()
 {
-//    m_homing = true;
+    // Clear any stale G92 offset so G10 L20 P1 Z0 stores the true Z in G54 EEPROM
+    sendCommand("G92.1", -1, m_settings->showUICommands());
 
     QStringList list = m_settings->touchCommand().split(";");
 
     foreach (QString cmd, list) {
         sendCommand(cmd.trimmed(), -1, m_settings->showUICommands());
     }
+
+    m_settingZeroZ = true;
+    sendCommand("$#", -2, m_settings->showUICommands());
 }
 
 void frmMain::on_cmdZeroXY_clicked()
 {
     m_settingZeroXY = true;
     // Use G10 L20 P1 (G54 EEPROM) so work origin survives power loss
+    sendCommand("G92.1", -1, m_settings->showUICommands());
     sendCommand("G10 L20 P1 X0 Y0", -1, m_settings->showUICommands());
     sendCommand("$#", -2, m_settings->showUICommands());
 }
@@ -2538,20 +2546,16 @@ void frmMain::on_cmdZeroZ_clicked()
 {
     m_settingZeroZ = true;
     // Use G10 L20 P1 (G54 EEPROM) so Z work origin survives power loss
+    sendCommand("G92.1", -1, m_settings->showUICommands());
     sendCommand("G10 L20 P1 Z0", -1, m_settings->showUICommands());
     sendCommand("$#", -2, m_settings->showUICommands());
 }
 
 void frmMain::on_cmdRestoreOrigin_clicked()
 {
-    // Restore offset
-    sendCommand(QString("G21"), -1, m_settings->showUICommands());
-    sendCommand(QString("G53G90G0X%1Y%2Z%3").arg(toMetric(ui->txtMPosX->text().toDouble()))
-                                            .arg(toMetric(ui->txtMPosY->text().toDouble()))
-                                            .arg(toMetric(ui->txtMPosZ->text().toDouble())), -1, m_settings->showUICommands());
-    sendCommand(QString("G92X%1Y%2Z%3").arg(toMetric(ui->txtMPosX->text().toDouble()) - m_storedX)
-                                        .arg(toMetric(ui->txtMPosY->text().toDouble()) - m_storedY)
-                                        .arg(toMetric(ui->txtMPosZ->text().toDouble()) - m_storedZ), -1, m_settings->showUICommands());
+    // Work origin is already persistent in G54 EEPROM; clear any stray G92 and move in G54.
+    sendCommand("G21 G90 G54", -1, m_settings->showUICommands());
+    sendCommand("G92.1", -1, m_settings->showUICommands());
 
     // Move tool
     if (m_settings->moveOnRestore()) switch (m_settings->restoreMode()) {
