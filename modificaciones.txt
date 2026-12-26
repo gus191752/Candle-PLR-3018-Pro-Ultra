@@ -120,3 +120,18 @@ Archivos: src/frmmain.cpp, src/widgets/scrollarea.cpp
   v1.1.8-plr.5; cambio de cola FIFO del mapa de alturas aplicado localmente
   en Candle.exe).
 ================================================================================
+
+================================================================================
+ACTUALIZACION v2.0.0 (2026-12-26) - ORIGEN MANUAL FIJO EN MAPA DE ALTURAS
+================================================================================
+Archivos: src/frmmain.cpp, src/frmmain.h, src/candle.pro
+
+- Se conserva el auto-dimensionado del mapa de alturas al pulsar Crear / Auto.
+- Al modificar manualmente X o Y (origen del mapa de alturas, por ejemplo 0, 0),
+  el programa recalcula automaticamente W (ancho) y H (alto) manteniendo fijos
+  los bordes derecho y superior de la grilla sobre la pieza. De esta forma solo
+  se desplaza el origen sin correr ni desfasar la superficie sondeada respecto
+  al G-code.
+- Compatibilidad de compilacion Windows 64-bit con Qt 5.15.2 MinGW 8.1
+  (VERSION = 2.0.0).
+================================================================================

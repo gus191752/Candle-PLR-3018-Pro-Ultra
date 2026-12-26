@@ -11,7 +11,7 @@ win32: {
     QT += winextras
     DEFINES += WINDOWS
     win32-g++: {
-        QMAKE_LFLAGS += "-Wl,--large-address-aware"
+        # QMAKE_LFLAGS += "-Wl,--large-address-aware" (32-bit only)
         QMAKE_CXXFLAGS_DEBUG += -g3 -pg
         QMAKE_LFLAGS_DEBUG += -pg -lgmon
     }
@@ -31,7 +31,7 @@ contains(QT_CONFIG, opengles.) {
 
 TARGET = Candle
 TEMPLATE = app
-VERSION = 1.1.8
+VERSION = 2.0.0
 RC_ICONS += images/candle.ico
 
 DEFINES += sNan=\"65536\"

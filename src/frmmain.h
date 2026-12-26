@@ -232,6 +232,7 @@ private:
 
     bool m_programLoading;
     bool m_settingsLoading;
+    bool m_borderAutoUpdating = false;
 
     QSerialPort m_serialPort;
 

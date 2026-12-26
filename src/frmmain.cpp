@@ -471,10 +471,16 @@ void frmMain::loadSettings()
     ui->cboJogFeed->setItems(set.value("jogFeeds").toStringList());
     ui->cboJogFeed->setCurrentIndex(ui->cboJogFeed->findText(set.value("jogFeed").toString()));
 
+    m_borderAutoUpdating = true;
     ui->txtHeightMapBorderX->setValue(set.value("heightmapBorderX", 0).toDouble());
     ui->txtHeightMapBorderY->setValue(set.value("heightmapBorderY", 0).toDouble());
     ui->txtHeightMapBorderWidth->setValue(set.value("heightmapBorderWidth", 1).toDouble());
     ui->txtHeightMapBorderHeight->setValue(set.value("heightmapBorderHeight", 1).toDouble());
+    ui->txtHeightMapBorderX->setProperty("previousValue", ui->txtHeightMapBorderX->value());
+    ui->txtHeightMapBorderY->setProperty("previousValue", ui->txtHeightMapBorderY->value());
+    ui->txtHeightMapBorderWidth->setProperty("previousValue", ui->txtHeightMapBorderWidth->value());
+    ui->txtHeightMapBorderHeight->setProperty("previousValue", ui->txtHeightMapBorderHeight->value());
+    m_borderAutoUpdating = false;
     ui->chkHeightMapBorderShow->setChecked(set.value("heightmapBorderShow", false).toBool());
 
     ui->txtHeightMapGridX->setValue(set.value("heightmapGridX", 1).toDouble());
@@ -3406,6 +3412,40 @@ void frmMain::on_chkHeightMapBorderShow_toggled(bool checked)
 
 void frmMain::on_txtHeightMapBorderX_valueChanged(double arg1)
 {
+    if (!m_settingsLoading && !m_borderAutoUpdating) {
+        QVariant prevVar = ui->txtHeightMapBorderX->property("previousValue");
+        if (prevVar.isValid()) {
+            double oldX = prevVar.toDouble();
+            double oldW = ui->txtHeightMapBorderWidth->value();
+            double newW = oldW + (oldX - arg1);
+            if (newW < ui->txtHeightMapBorderWidth->minimum()) {
+                newW = ui->txtHeightMapBorderWidth->minimum();
+            }
+            m_borderAutoUpdating = true;
+            ui->txtHeightMapBorderWidth->blockSignals(true);
+            ui->txtHeightMapBorderWidth->setValue(newW);
+            ui->txtHeightMapBorderWidth->setProperty("previousValue", newW);
+            ui->txtHeightMapBorderWidth->blockSignals(false);
+            m_borderAutoUpdating = false;
+
+            updateHeightMapBorderDrawer();
+            if (!updateHeightMapGrid()) {
+                m_borderAutoUpdating = true;
+                ui->txtHeightMapBorderX->blockSignals(true);
+                ui->txtHeightMapBorderX->setValue(oldX);
+                ui->txtHeightMapBorderX->blockSignals(false);
+                ui->txtHeightMapBorderWidth->blockSignals(true);
+                ui->txtHeightMapBorderWidth->setValue(oldW);
+                ui->txtHeightMapBorderWidth->setProperty("previousValue", oldW);
+                ui->txtHeightMapBorderWidth->blockSignals(false);
+                m_borderAutoUpdating = false;
+                updateHeightMapBorderDrawer();
+                return;
+            }
+            ui->txtHeightMapBorderX->setProperty("previousValue", arg1);
+            return;
+        }
+    }
     updateHeightMapBorderDrawer();
     updateHeightMapGrid(arg1);
 }
@@ -3418,6 +3458,40 @@ void frmMain::on_txtHeightMapBorderWidth_valueChanged(double arg1)
 
 void frmMain::on_txtHeightMapBorderY_valueChanged(double arg1)
 {
+    if (!m_settingsLoading && !m_borderAutoUpdating) {
+        QVariant prevVar = ui->txtHeightMapBorderY->property("previousValue");
+        if (prevVar.isValid()) {
+            double oldY = prevVar.toDouble();
+            double oldH = ui->txtHeightMapBorderHeight->value();
+            double newH = oldH + (oldY - arg1);
+            if (newH < ui->txtHeightMapBorderHeight->minimum()) {
+                newH = ui->txtHeightMapBorderHeight->minimum();
+            }
+            m_borderAutoUpdating = true;
+            ui->txtHeightMapBorderHeight->blockSignals(true);
+            ui->txtHeightMapBorderHeight->setValue(newH);
+            ui->txtHeightMapBorderHeight->setProperty("previousValue", newH);
+            ui->txtHeightMapBorderHeight->blockSignals(false);
+            m_borderAutoUpdating = false;
+
+            updateHeightMapBorderDrawer();
+            if (!updateHeightMapGrid()) {
+                m_borderAutoUpdating = true;
+                ui->txtHeightMapBorderY->blockSignals(true);
+                ui->txtHeightMapBorderY->setValue(oldY);
+                ui->txtHeightMapBorderY->blockSignals(false);
+                ui->txtHeightMapBorderHeight->blockSignals(true);
+                ui->txtHeightMapBorderHeight->setValue(oldH);
+                ui->txtHeightMapBorderHeight->setProperty("previousValue", oldH);
+                ui->txtHeightMapBorderHeight->blockSignals(false);
+                m_borderAutoUpdating = false;
+                updateHeightMapBorderDrawer();
+                return;
+            }
+            ui->txtHeightMapBorderY->setProperty("previousValue", arg1);
+            return;
+        }
+    }
     updateHeightMapBorderDrawer();
     updateHeightMapGrid(arg1);
 }
@@ -3570,10 +3644,16 @@ void frmMain::loadHeightMap(QString fileName)
     ui->txtHeightMapGridZTop->setValue(qQNaN());
 
     QList<QString> list = textStream.readLine().split(";");
+    m_borderAutoUpdating = true;
     ui->txtHeightMapBorderX->setValue(list[0].toDouble());
     ui->txtHeightMapBorderY->setValue(list[1].toDouble());
     ui->txtHeightMapBorderWidth->setValue(list[2].toDouble());
     ui->txtHeightMapBorderHeight->setValue(list[3].toDouble());
+    ui->txtHeightMapBorderX->setProperty("previousValue", list[0].toDouble());
+    ui->txtHeightMapBorderY->setProperty("previousValue", list[1].toDouble());
+    ui->txtHeightMapBorderWidth->setProperty("previousValue", list[2].toDouble());
+    ui->txtHeightMapBorderHeight->setProperty("previousValue", list[3].toDouble());
+    m_borderAutoUpdating = false;
 
     list = textStream.readLine().split(";");
     ui->txtHeightMapGridX->setValue(list[0].toDouble());
@@ -3988,10 +4068,18 @@ void frmMain::on_cmdHeightMapBorderAuto_clicked()
     QRectF rect = borderRectFromExtremes();
 
     if (!qIsNaN(rect.width()) && !qIsNaN(rect.height())) {
+        m_borderAutoUpdating = true;
         ui->txtHeightMapBorderX->setValue(rect.x());
         ui->txtHeightMapBorderY->setValue(rect.y());
         ui->txtHeightMapBorderWidth->setValue(rect.width());
         ui->txtHeightMapBorderHeight->setValue(rect.height());
+        ui->txtHeightMapBorderX->setProperty("previousValue", rect.x());
+        ui->txtHeightMapBorderY->setProperty("previousValue", rect.y());
+        ui->txtHeightMapBorderWidth->setProperty("previousValue", rect.width());
+        ui->txtHeightMapBorderHeight->setProperty("previousValue", rect.height());
+        m_borderAutoUpdating = false;
+        updateHeightMapBorderDrawer();
+        updateHeightMapGrid();
     }
 }
 
